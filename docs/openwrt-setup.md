@@ -124,10 +124,10 @@ If your zones aren't called `guest`, `lan` and `wan`, add `GUEST_ZONE=...`, `POR
 
 To undo it all: `sh /tmp/passgate-setup.sh remove` (download it again first if the router rebooted).
 
-The script also installs `conntrack` if it can, so when access ends (pass over, device removed) open
-connections are cut at once. Without it, a phone keeps using connections it already had open (apps,
-video, anything over QUIC) until they close. If the router had no internet during setup, install it
-later with `opkg update && opkg install conntrack` (or `apk add conntrack` on newer releases).
+When a pass ends or a device is removed, new connections are blocked straight away, while anything the
+device already had open (a video that's playing, say) can finish. If you'd rather cut those too, install the
+optional `conntrack` package on the router (`opkg install conntrack`, or `apk add conntrack`); PassGate uses
+it automatically when it's there.
 
 ## 5. Connect PassGate to the router
 
