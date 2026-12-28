@@ -57,7 +57,7 @@ class FakeRouter:
             return reply(6)
         p = args.get("params", [])
         if p[0] == "version":
-            return reply(0, {"code": 0, "stdout": "passgate-gate 1\n"})
+            return reply(0, {"code": 0, "stdout": "passgate-gate 2 conntrack=no\n"})
         if p[0] == "arp":
             return reply(0, {"code": 0, "stdout": ARP})
         name = p[1]
@@ -99,7 +99,8 @@ def test_driver_basics(router):
     assert drv.list_allowed("paid_clients") == {"10.50.0.9"}
     # ARP: normalised MACs, incomplete entries skipped
     assert drv.arp_table() == {"10.50.0.5": "aa:bb:cc:dd:ee:01", "10.50.0.6": "aa:bb:cc:dd:ee:02"}
-    assert "passgate-gate 1" in drv.test() and "'paid_clients': 1 entries" in drv.test()
+    out = drv.test()
+    assert "passgate-gate 2" in out and "'paid_clients': 1 entries" in out and "install the 'conntrack' package" in out
     # one login, reused by later driver instances
     gateway.get_driver().list_allowed("paid_clients")
     assert router.logins == 1

@@ -119,7 +119,9 @@ ip_ok() {
 	printf '%s' "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'
 }
 case "$1" in
-version) echo "passgate-gate 1" ;;
+version)
+	if command -v conntrack >/dev/null 2>&1; then echo "passgate-gate 2 conntrack=yes"
+	else echo "passgate-gate 2 conntrack=no"; fi ;;
 arp) cat /proc/net/arp ;;
 list)
 	set_ok "$2" || { echo "bad set name" >&2; exit 2; }
@@ -130,7 +132,8 @@ allow)
 revoke)
 	set_ok "$2" && ip_ok "$3" || { echo "bad arguments" >&2; exit 2; }
 	nft delete element inet fw4 "$2" "{ $3 }" 2>/dev/null
-	# Cut open connections too, if conntrack is installed (optional package).
+	# Cut open connections too. Without this, a phone keeps using connections it
+	# already had open (apps, video, anything over QUIC) after access ends.
 	if [ "$4" = kill ] && command -v conntrack >/dev/null 2>&1; then
 		conntrack -D -s "$3" >/dev/null 2>&1
 		conntrack -D -d "$3" >/dev/null 2>&1
@@ -317,4 +320,12 @@ say "  OpenWrt user: $PG_USER     OpenWrt password: (the PASSWORD you used)     
 say "  Checkout list on the router: $CHECKOUT_SET"
 say "then press 'Test Stripe & router connection'."
 say "Free basic tier (optional, Admin -> Free Wi-Fi): router list '$FREE_SET', limited to $FREE_DOWN Mbit/s down, $FREE_UP Mbit/s up per device."
-command -v conntrack >/dev/null 2>&1 || say "Tip: install the 'conntrack' package so ended passes cut open connections right away."
+if ! command -v conntrack >/dev/null 2>&1; then
+	say "Installing 'conntrack' so a device's open connections are cut when its access ends..."
+	if command -v apk >/dev/null 2>&1; then
+		{ apk update && apk add conntrack; } >/dev/null 2>&1 || true
+	else
+		{ opkg update && opkg install conntrack; } >/dev/null 2>&1 || true
+	fi
+	command -v conntrack >/dev/null 2>&1 && say "  done." || say "  WARNING: couldn't install it (no internet on the router?). Devices whose access ends keep their already-open connections until those close. Install the 'conntrack' package later and that's fixed."
+fi

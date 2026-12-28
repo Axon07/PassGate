@@ -128,7 +128,9 @@ def add_device(user_id: int, mac: str, ip: str = "", label: str = "", replace_id
 
 def remove_device(user_id: int, device_id: int, by_admin: bool = False):
     if db.one("SELECT id FROM devices WHERE id=? AND user_id=?", (device_id, user_id)):
+        mac = db.one("SELECT mac FROM devices WHERE id=?", (device_id,))["mac"]
         db.run("DELETE FROM devices WHERE id=? AND user_id=?", (device_id, user_id))
+        db.run("DELETE FROM temp_grants WHERE mac=?", (mac,))   # no leftover few minutes from paying either
         if not by_admin:
             db.run("UPDATE users SET last_swap_at=? WHERE id=?", (db.now(), user_id))
 

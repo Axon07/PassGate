@@ -124,9 +124,10 @@ If your zones aren't called `guest`, `lan` and `wan`, add `GUEST_ZONE=...`, `POR
 
 To undo it all: `sh /tmp/passgate-setup.sh remove` (download it again first if the router rebooted).
 
-**Recommended:** install `conntrack` (`opkg update && opkg install conntrack`, or `apk add conntrack` on
-newer releases) so that when a pass ends, open connections such as a video stream are cut immediately
-rather than when they next reconnect.
+The script also installs `conntrack` if it can, so when access ends (pass over, device removed) open
+connections are cut at once. Without it, a phone keeps using connections it already had open (apps,
+video, anything over QUIC) until they close. If the router had no internet during setup, install it
+later with `opkg update && opkg install conntrack` (or `apk add conntrack` on newer releases).
 
 ## 5. Connect PassGate to the router
 

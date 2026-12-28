@@ -257,6 +257,9 @@ class OpenWrt(Driver):
 
     def test(self):
         version = self._run("version").strip()
+        if "conntrack=no" in version:
+            version += " — WARNING: install the 'conntrack' package on the router, or devices keep their " \
+                       "open connections after access ends (run setup.sh again to install it)"
         parts = []
         for alias in checked_aliases():
             try:

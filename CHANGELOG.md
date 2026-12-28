@@ -3,6 +3,7 @@
 ## Unreleased
 
 **Fixed**
+- A device removed from an account (or whose pass ended) could keep using connections it already had open, which on a phone can look like it still has internet. OpenWrt's `setup.sh` now installs `conntrack` so those connections are cut at once, and *Settings → Test* warns if it's missing. Removing a device also ends any leftover checkout minutes.
 - *Log out* on the guest account page didn't work on a device that was online: the sign-in page signed it straight back in. The device now stays online but logged out until the guest logs in again.
 - *Settings → Test* failed on Stripe with "'get' is a dict method" (newer Stripe library). The tests now use the library's real objects so this kind of mistake is caught.
 - Phones (Android especially) could close the "Sign in to network" window as soon as checkout started, so the Stripe page never appeared. New, recommended **checkout list** on the router (`checkout_clients`): paying devices get HTTPS only, so the phone stays in sign-in mode until payment is done. OpenWrt: run `setup.sh` again; OPNsense: one alias and one rule (guide, section 5). Then set *Settings → Checkout list on the router*.
