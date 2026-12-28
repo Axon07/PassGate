@@ -1056,3 +1056,18 @@ def test_35_delete_account_and_multiple_ips():
     assert {"10.50.13.2", "10.50.13.99"} <= allowed()
     del DryRun.fake_arp["10.50.13.99"]
     access.sync()
+
+
+def test_36_logout_sticks_on_an_online_device():
+    """A registered, online device used to be signed straight back in after
+    'Log out'. It should stay online but logged out until they log in again."""
+    row = db.one("""SELECT d.mac, d.last_ip, u.email FROM devices d JOIN users u ON u.id=d.user_id
+                    JOIN passes p ON p.user_id=u.id AND p.status='active' AND p.ends_at>? AND p.source='stripe'
+                    WHERE u.voucher_id IS NULL AND d.source!='invite' LIMIT 1""", (db.now(),))
+    c = guest(row["last_ip"], row["mac"])
+    assert c.get("/").headers["location"] == "/account"           # online device: account shown
+    assert c.post("/logout").headers["location"] == "/"
+    home = c.get("/")
+    assert home.status_code == 200 and "logged out" in home.text.replace("&#39;", "'")
+    assert c.get("/account").status_code == 303                    # really logged out
+    assert row["last_ip"] in allowed()                             # but still online

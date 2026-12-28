@@ -72,7 +72,9 @@ def home(request: Request, msg: str = "", err: str = "", buy: int = 0):
     mac, device_owner = access.identify(ip)
     if user:
         return RedirectResponse("/account", status_code=303)
-    if device_owner and access.has_access(device_owner) and not buy:
+    # After "Log out" the device stays online, but we no longer sign it back in by itself.
+    logged_out = bool(request.session.get("logged_out"))
+    if device_owner and access.has_access(device_owner) and not buy and not logged_out:
         dev = db.one("SELECT * FROM devices WHERE mac=?", (mac,))
         v = vouchers.owner_voucher(device_owner)
         if v:
@@ -85,7 +87,9 @@ def home(request: Request, msg: str = "", err: str = "", buy: int = 0):
         # just show the account (the session cookie may have been lost).
         request.session["uid"] = device_owner
         return RedirectResponse("/account", status_code=303)
-    return render("home.html", request=request, plans=plans(), msg=msg, err=err,
+    if logged_out and not msg and device_owner and access.has_access(device_owner):
+        msg = "You're logged out. This device stays online until the pass ends."
+    return render("home.html", request=request, plans=plans(), msg=msg, err=err, show_login=logged_out,
                   device_known=bool(mac), xs=xs, **promo_ctx(mac), **free_ctx(mac))
 
 
@@ -217,6 +221,7 @@ def start(request: Request, plan_id: int = Form(...), email: str = Form(""),
                          (email, hash_pw(password), db.now()))
             db.log("signup", email)
             user = db.one("SELECT * FROM users WHERE id=?", (uid,))
+        request.session.pop("logged_out", None)
         request.session["uid"] = user["id"]
     return _checkout(request, user, plan, extra=extra)
 
@@ -314,6 +319,7 @@ def paid(request: Request, session_id: str = ""):
                       message="We haven't received confirmation from Stripe yet. This page will refresh.",
                       refresh=5)
     p = db.one("SELECT user_id, kind FROM passes WHERE stripe_session_id=?", (session_id,))
+    request.session.pop("logged_out", None)
     request.session["uid"] = p["user_id"]
     paid_msg = "slots" if p["kind"] == "addon" else "paid"
     ip = client_ip(request)
@@ -336,6 +342,7 @@ def login(request: Request, email: str = Form(...), password: str = Form(...)):
     if not user or user["disabled"] or not check_pw(password, user["pw_hash"]):
         return render("home.html", request=request, plans=plans(), login_email=email,
                       err="Email or password is wrong.", show_login=True)
+    request.session.pop("logged_out", None)
     request.session["uid"] = user["id"]
     if access.has_access(user["id"]):
         return _add_this_device(request, user)
@@ -458,6 +465,7 @@ def manage(request: Request):
 @app.post("/logout")
 def logout(request: Request):
     request.session.clear()
+    request.session["logged_out"] = 1
     return RedirectResponse("/", status_code=303)
 
 

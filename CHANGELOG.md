@@ -3,6 +3,7 @@
 ## Unreleased
 
 **Fixed**
+- *Log out* on the guest account page didn't work on a device that was online: the sign-in page signed it straight back in. The device now stays online but logged out until the guest logs in again.
 - *Settings → Test* failed on Stripe with "'get' is a dict method" (newer Stripe library). The tests now use the library's real objects so this kind of mistake is caught.
 - Phones (Android especially) could close the "Sign in to network" window as soon as checkout started, so the Stripe page never appeared. New, recommended **checkout list** on the router (`checkout_clients`): paying devices get HTTPS only, so the phone stays in sign-in mode until payment is done. OpenWrt: run `setup.sh` again; OPNsense: one alias and one rule (guide, section 5). Then set *Settings → Checkout list on the router*.
 - A device the router lists under more than one IP (for example a laptop whose old DHCP lease is still in the router's table) could be let out on the wrong IP, so it never reached Stripe. All of a device's IPs are now let through.
