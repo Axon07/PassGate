@@ -15,6 +15,27 @@
     {% else %}<tr><td colspan="4" class="muted">No guests yet.</td></tr>{% endfor %}
   </table></div>
 </div>
+<div class="card" id="attempts">
+  <h2>Checkout attempts (last 24 hours)</h2>
+  <p class="muted" style="margin-top:-4px">Each time a device starts paying it gets a few minutes of internet to load
+    Stripe's page, at most {{ per_day }} times a day (change it in Settings). Reset a device here if someone got stuck.</p>
+  {% if attempts %}
+  <ul class="devs">
+    {% for a in attempts %}
+    <li><div><code>{{ a.mac }}</code>{% if a.email %} · {{ a.email }}{% endif %}
+        {% if a.blocked %} <span class="pill" style="color:var(--err)">blocked until tomorrow</span>{% endif %}
+        <div class="help">{{ a.n }} of {{ per_day }} attempts · last {{ fmt_ts(a.last) }}</div></div>
+      <form method="post" action="/guests/reset-checkout"><input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="mac" value="{{ a.mac }}"><button class="ghost small">Reset</button></form></li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="muted">None.</p>{% endif %}
+  <form method="post" action="/guests/reset-checkout" class="row" style="margin-top:10px;align-items:flex-end">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div><label class="f">Or reset a device by MAC address</label><input type="text" name="mac" placeholder="aa:bb:cc:dd:ee:ff" required></div>
+    <button class="ghost" style="flex:none">Reset</button>
+  </form>
+</div>
 <div class="card" style="max-width:520px">
   <details><summary>Create an account for someone (family, staff…)</summary>
     <form method="post" action="/guests/new"><input type="hidden" name="csrf" value="{{ csrf }}">

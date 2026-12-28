@@ -220,6 +220,38 @@ def grant_checkout_access(mac: str, ip: str) -> bool:
     return True
 
 
+def checkout_attempts() -> list[dict]:
+    """Devices that started checkout in the last 24 hours: [{mac, n, last, blocked, email}]."""
+    per_day = db.get_int("checkout_grants_per_day", 4)
+    rows = db.q("SELECT g.mac, COUNT(*) n, MAX(g.created_at) last, "
+                "(SELECT u.email FROM devices d JOIN users u ON u.id=d.user_id WHERE d.mac=g.mac) email "
+                "FROM temp_grants g WHERE g.created_at>? GROUP BY g.mac ORDER BY last DESC",
+                (db.now() - 86400,))
+    return [{"mac": r["mac"], "n": r["n"], "last": r["last"], "email": r["email"], "blocked": r["n"] >= per_day}
+            for r in rows]
+
+
+def reset_checkout_attempts(mac: str):
+    """Owner's override: let a device start checkout again today."""
+    db.run("DELETE FROM temp_grants WHERE mac=?", (mac,))
+    db.log("checkout_reset", mac)
+    sync()
+
+
+def checkout_alias() -> str:
+    """The router list for devices that are paying ('' = use the allow-list)."""
+    a = (db.get("checkout_alias") or "").strip()
+    return a if a and a != base_alias() else ""
+
+
+def router_has(ip: str) -> tuple[bool, str]:
+    """Did the router take this paying device? (ok, problem)"""
+    try:
+        return (ip in get_driver().list_allowed(checkout_alias() or base_alias())), ""
+    except Exception as e:
+        return False, str(e)
+
+
 # ---- the sync loop ----------------------------------------------------------
 
 def wanted() -> dict[str, set[str]]:
@@ -280,8 +312,15 @@ def wanted() -> dict[str, set[str]]:
         ip = ip_for(b["mac"], None)
         if ip:
             out[base].add(ip)
+    # Devices in the middle of paying. With a checkout list on the router they
+    # get HTTPS only, so their web (port 80) still lands on the portal and the
+    # phone keeps its sign-in window open while Stripe's page loads; without
+    # one, they get full internet for the few minutes.
+    co = checkout_alias()
+    if co:
+        out.setdefault(co, set())
     for g in db.q("SELECT * FROM temp_grants WHERE expires_at>?", (t,)):
-        out[base].add(mac_to_ip.get(g["mac"], g["ip"]))
+        out[co or base].add(mac_to_ip.get(g["mac"], g["ip"]))
     from . import freetier, promo
     if promo.active():  # free-access promotion: everyone who tapped "Connect free"
         for p in promo.devices():
@@ -327,6 +366,8 @@ def sync() -> dict:
                     drv.allow(alias, ip)
                 except Exception as e:
                     log.error("allow %s in %s failed: %s", ip, alias, e)
+                    if alias == base:
+                        result["error"] = f"couldn't add {ip}: {e}"
             for ip in have - ips:
                 try:
                     # only cut connections when internet access itself ends
@@ -337,6 +378,8 @@ def sync() -> dict:
                 result["added"], result["removed"] = sorted(ips - have), sorted(have - ips)
             if alias == db.get("free_cleanup_alias") and not ips:
                 db.set("free_cleanup_alias", "")
+        db.set("last_sync_error", (result.get("error") or "")[:300])
+        db.set("last_sync_error_at", str(db.now()) if result.get("error") else "")
         # housekeeping
         t = db.now()
         db.run("UPDATE passes SET status='ended' WHERE status='active' AND ends_at<=?", (t,))

@@ -123,6 +123,7 @@ the admin page through OPNsense (section 5).
 | `private_nets` | Network(s) | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` |
 | `paid_basic`, `paid_premium`… | External (advanced) | *only if you use speed tiers (section 8)* |
 | `free_clients` | External (advanced) | *only if you offer the free basic tier (section 8)* |
+| `checkout_clients` | External (advanced) | *recommended: devices that are paying get HTTPS only (rule 2b below)* |
 
 ## 4. NAT: send unpaid web traffic to the portal
 
@@ -143,8 +144,15 @@ the admin page through OPNsense (section 5).
 |---|---|---|---|---|---|---|
 | 1 | Pass | TCP/UDP | GUEST net | GUEST address | 53 | DNS for everyone |
 | 2 | Pass | TCP | GUEST net | `portal_host` | 80, 443 | the portal (incl. redirected traffic) |
+| 2b | Pass | TCP/UDP | **`checkout_clients`** | **`private_nets` (Invert)** | 443 | guests who are paying reach Stripe |
 | 3 | Pass | any | **`paid_clients`** | **`private_nets` (Invert)** | any | paid guests → internet only |
 | 4 | Block | any | GUEST net | any | any | everything else (log it while testing) |
+
+**Why rule 2b:** while a guest is on Stripe's page, PassGate puts their device in `checkout_clients` for a few
+minutes. With HTTPS only, their phone's background check (plain HTTP) still lands on the portal, so the phone
+keeps the "Sign in to network" window open until payment is done. With full internet, Android in particular
+decides it's online and closes that window, along with the half-finished payment. Then set *Settings →
+Checkout list on the router* to `checkout_clients` in PassGate.
 
 **SERVICES**:
 

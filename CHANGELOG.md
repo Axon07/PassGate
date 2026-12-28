@@ -2,7 +2,14 @@
 
 ## Unreleased
 
+**Fixed**
+- *Settings → Test* failed on Stripe with "'get' is a dict method" (newer Stripe library). The tests now use the library's real objects so this kind of mistake is caught.
+- Phones (Android especially) could close the "Sign in to network" window as soon as checkout started, so the Stripe page never appeared. New, recommended **checkout list** on the router (`checkout_clients`): paying devices get HTTPS only, so the phone stays in sign-in mode until payment is done. OpenWrt: run `setup.sh` again; OPNsense: one alias and one rule (guide, section 5). Then set *Settings → Checkout list on the router*.
+- If the router doesn't actually let a paying device out, the guest now gets a clear message instead of a Stripe page that can't load, the attempt doesn't count against their daily limit, and the dashboard warns you.
+
 **New**
+- **Reset checkout attempts.** *Guests → Checkout attempts* lists devices that started paying in the last 24 hours, marks blocked ones, and resets them with one click (or by MAC). The guest's "too many attempts" message shows their device's MAC to tell you.
+- *Settings → Test* now checks that PassGate can add and remove router entries, not just read them.
 - **Your logo.** Upload a logo in *Settings → Logo* (PNG, JPEG, WebP or GIF, up to 2 MB). It replaces the network name at the top of the guest sign-in pages (centred), the admin pages (top left) and printed vouchers. Without a logo, the name is shown as before.
 - **Vouchers.** Make batches of printable codes for access you hand out yourself (comps, campsite bookings, pre-paid cards). Each batch sets how long a code lasts from first use, how many devices it covers, an optional use-by date, speed tier and a note for the printed card. Guests enter codes in the same sign-in box as join codes (now *Have a voucher or a join code?*), with no account or card. The new *Vouchers* admin page has a printable sheet, CSV export, per-code status, and cancel or delete.
 

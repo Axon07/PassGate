@@ -49,7 +49,8 @@ def speed_tiers() -> list[tuple[str, str]]:
 def checked_aliases() -> list[str]:
     """The lists the Test button looks at: allow-list, speed tiers, free tier."""
     from . import freetier
-    out = [base_alias()] + [a for _, a in speed_tiers()]
+    from .access import checkout_alias
+    out = [base_alias()] + ([checkout_alias()] if checkout_alias() else []) + [a for _, a in speed_tiers()]
     return out + ([freetier.alias()] if freetier.enabled() else [])
 
 

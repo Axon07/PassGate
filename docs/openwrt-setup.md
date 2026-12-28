@@ -119,6 +119,7 @@ If your zones aren't called `guest`, `lan` and `wan`, add `GUEST_ZONE=...`, `POR
 | rpcd login `passgate` | can run that helper and nothing else; it can't log in to LuCI or change any other setting |
 | `/etc/sysupgrade.conf` | keeps the helper through firmware upgrades |
 | dnsmasq | `PORTAL_HOST` → PassGate's IP, if you set it |
+| Checkout set | `checkout_clients`: devices that are paying may use HTTPS only, so phones keep their sign-in window open. Set *Checkout list on the router* to `checkout_clients` in PassGate |
 | Free tier | a `free_clients` set and `/etc/nftables.d/50-passgate-free.nft`, which limits each device in it (only used if you turn the free tier on) |
 
 To undo it all: `sh /tmp/passgate-setup.sh remove` (download it again first if the router rebooted).
@@ -137,6 +138,7 @@ PassGate admin → **Settings**:
   router's self-signed one)
 - **OpenWrt user**: `passgate` · **OpenWrt password**: the `PASSWORD` from step 4
 - **Allow-list name**: `paid_clients`
+- **Checkout list on the router**: `checkout_clients`
 
 Press **Test Stripe & router connection**. It should say *Connected (passgate-gate 1)*, the number of
 entries in the set, and how many devices the router sees.

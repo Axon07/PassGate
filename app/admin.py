@@ -54,7 +54,12 @@ SETTING_FIELDS = [
      "Then pick a tier on each plan and add the speed rules on your router. Leave blank if you don't use tiers."),
     ("checkout_grace_minutes", "Minutes of internet while paying", "number",
      "Guests need to reach Stripe's page before they've paid."),
-    ("checkout_grants_per_day", "Checkout attempts per device per day", "number", ""),
+    ("checkout_grants_per_day", "Checkout attempts per device per day", "number",
+     "Owner can reset a device under Guests → Checkout attempts."),
+    ("checkout_alias", "Checkout list on the router", "text",
+     "Recommended: checkout_clients. Paying devices then get HTTPS only, so phones keep their sign-in "
+     "window open while Stripe's page loads. Create it first (OpenWrt: setup.sh does; OPNsense: see the guide). "
+     "Blank = paying devices get full internet for those minutes."),
     ("subscription_grace_hours", "Subscription grace period (hours)", "number",
      "Keeps people online while Stripe retries a failed renewal."),
 ]
@@ -185,6 +190,9 @@ def dashboard(request: Request):
     }
     events = db.q("SELECT * FROM events ORDER BY id DESC LIMIT 40")
     warnings = []
+    if db.get("last_sync_error") and db.get_int("last_sync_error_at", 0) > db.now() - 600:
+        warnings.append("The router isn't accepting changes: " + db.get("last_sync_error") +
+                        ". Guests may not get online. Use Settings → Test to check the connection.")
     if not billing.configured():
         warnings.append("Stripe isn't connected yet — guests can't pay. Add your key in Settings.")
     if db.get("gateway_driver") == "dryrun":
@@ -358,15 +366,26 @@ def settings_test(request: Request, csrf: str = Form("")):
         return r or RedirectResponse("/settings", status_code=303)
     results = []
     try:
-        results.append("Router: " + get_driver().test())
+        drv = get_driver()
+        results.append("Router: " + drv.test())
+        # Reading isn't enough: guests only get online if PassGate can change the list.
+        if db.get("gateway_driver") != "dryrun":
+            probe, alias = "192.0.2.1", access.base_alias()   # TEST-NET address, never a real guest
+            drv.allow(alias, probe)
+            added = probe in drv.list_allowed(alias)
+            drv.revoke(alias, probe, kill_states=False)
+            gone = probe not in drv.list_allowed(alias)
+            results.append("Router: can add and remove entries in '" + alias + "'" if added and gone else
+                           f"Router: FAILED – a test entry was {'not added' if not added else 'not removed'}; "
+                           "check the router's permissions for PassGate")
     except Exception as e:
         results.append(f"Router: FAILED – {e}")
     if billing.configured():
         try:
             import stripe
             stripe.api_key = db.get("stripe_secret_key")
-            acct = stripe.Balance.retrieve()
-            mode = "live" if acct.get("livemode") else "test"
+            bal = stripe.Balance.retrieve()
+            mode = "live" if getattr(bal, "livemode", False) else "test"
             results.append(f"Stripe: connected ({mode} mode)")
         except Exception as e:
             results.append(f"Stripe: FAILED – {e}")
@@ -379,7 +398,7 @@ def settings_test(request: Request, csrf: str = Form("")):
 # ---- guests ----------------------------------------------------------------
 
 @app.get("/guests", response_class=HTMLResponse)
-def guests(request: Request, q: str = ""):
+def guests(request: Request, q: str = "", msg: str = ""):
     if (r := guard(request)):
         return r
     t = db.now()
@@ -389,8 +408,22 @@ def guests(request: Request, q: str = ""):
                (SELECT COUNT(*) FROM devices d WHERE d.user_id=u.id) AS ndev
         FROM users u WHERE u.email LIKE ? AND u.voucher_id IS NULL ORDER BY until IS NULL, until DESC, u.created_at DESC LIMIT 300""",
                 (t, t, f"%{q.strip().lower()}%"))
-    return render("admin/guests.html", request=request, users=rows, q=q,
-                  plans=db.q("SELECT * FROM plans ORDER BY sort, id"))
+    return render("admin/guests.html", request=request, users=rows, q=q, msg=msg,
+                  plans=db.q("SELECT * FROM plans ORDER BY sort, id"), attempts=access.checkout_attempts(),
+                  per_day=db.get_int("checkout_grants_per_day", 4))
+
+
+@app.post("/guests/reset-checkout")
+async def guests_reset_checkout(request: Request):
+    if (r := guard(request)):
+        return r
+    f = await request.form()
+    if csrf_ok(request, f.get("csrf", "")):
+        mac = valid_mac(f.get("mac", ""))
+        if mac:
+            access.reset_checkout_attempts(mac)
+            return RedirectResponse(f"/guests?msg=Checkout+attempts+reset+for+{mac}#attempts", status_code=303)
+    return RedirectResponse("/guests", status_code=303)
 
 
 @app.get("/guests/{uid}", response_class=HTMLResponse)

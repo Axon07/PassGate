@@ -226,6 +226,7 @@ DEFAULTS = {
     "openwrt_verify_tls": "0",
     "checkout_grace_minutes": "15",   # temporary internet while the guest is on the Stripe page
     "checkout_grants_per_day": "4",
+    "checkout_alias": "",             # router list for devices that are paying (HTTPS only); blank = allow-list
     "subscription_grace_hours": "24", # keep access this long after a renewal is due
     "swap_cooldown_minutes": "60",    # 0 = guests can swap devices any time
     "guest_manual_mac": "1",          # guests may type in a MAC for a TV/console

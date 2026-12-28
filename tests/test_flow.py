@@ -1,5 +1,6 @@
 """End-to-end test of the guest and admin flows with Stripe mocked out and
 the router in dry-run mode. Run with:  pytest -q"""
+import copy
 import os
 import re
 import tempfile
@@ -83,14 +84,23 @@ class FakeStripe:
         return cls.subs[sub_id]
 
 
+def _real(fn):
+    """Hand back what the real library would: StripeObjects, not dicts (they
+    have no .get(), which is exactly the kind of bug this catches)."""
+    def wrapped(*a, **kw):
+        return stripe.StripeObject.construct_from(copy.deepcopy(fn(*a, **kw)), "sk_test_x")
+    return wrapped
+
+
 @pytest.fixture(autouse=True)
 def fake_stripe(monkeypatch):
-    monkeypatch.setattr(stripe.checkout.Session, "create", FakeStripe.create)
-    monkeypatch.setattr(stripe.checkout.Session, "retrieve", FakeStripe.retrieve)
-    monkeypatch.setattr(stripe.Subscription, "retrieve", FakeStripe.sub_retrieve)
-    monkeypatch.setattr(stripe.Subscription, "modify", FakeStripe.sub_modify)
-    monkeypatch.setattr(stripe.Product, "create", FakeStripe.product_create)
-    monkeypatch.setattr(stripe.SubscriptionItem, "create", FakeStripe.item_create)
+    monkeypatch.setattr(stripe.checkout.Session, "create", _real(FakeStripe.create))
+    monkeypatch.setattr(stripe.checkout.Session, "retrieve", _real(FakeStripe.retrieve))
+    monkeypatch.setattr(stripe.Subscription, "retrieve", _real(FakeStripe.sub_retrieve))
+    monkeypatch.setattr(stripe.Subscription, "modify", _real(FakeStripe.sub_modify))
+    monkeypatch.setattr(stripe.Product, "create", _real(FakeStripe.product_create))
+    monkeypatch.setattr(stripe.SubscriptionItem, "create", _real(FakeStripe.item_create))
+    monkeypatch.setattr(stripe.Balance, "retrieve", _real(lambda **kw: {"object": "balance", "livemode": False}))
 
 
 def guest(ip, mac):
@@ -252,7 +262,41 @@ def test_10_unpaid_checkout_gives_no_lasting_access():
     # checkout grace is rate-limited per device
     for _ in range(5):
         r = c.post("/buy", data={"plan_id": day})
-    assert "Too many attempts" in r.text
+    assert "Too many attempts" in r.text and "cc:cc:cc:cc:cc:01" in r.text
+    # the owner sees the blocked device and resets it
+    adm = _admin()
+    page = adm.get("/guests")
+    assert "Checkout attempts" in page.text and "blocked until tomorrow" in page.text
+    adm.post("/guests/reset-checkout", data={"csrf": csrf(page), "mac": "CC-CC-CC-CC-CC-01"})
+    assert "blocked until tomorrow" not in adm.get("/guests").text
+    r = c.post("/buy", data={"plan_id": day})
+    assert r.status_code == 303 and r.headers["location"].startswith("https://checkout.stripe.com/")
+
+
+def test_10b_checkout_stops_if_router_refuses(monkeypatch):
+    """If the router doesn't actually let the device out, say so instead of
+    sending the guest to a Stripe page that can't load."""
+    c = guest("10.50.0.41", "cc:cc:cc:cc:cc:02")
+    day = db.one("SELECT id FROM plans WHERE name='Day Pass'")["id"]
+    monkeypatch.setattr(DryRun, "allow", lambda self, alias, ip: (_ for _ in ()).throw(RuntimeError("nope")))
+    db.set("gateway_driver", "fake")   # anything but dry-run turns the check on (falls back to DryRun)
+    try:
+        r = c.post("/start", data={"plan_id": day, "email": "stuck@example.com", "password": "secret1"})
+        assert "Couldn't open the payment page" in r.text.replace("&#39;", "'")
+        assert "couldn't add 10.50.0.41" in db.get("last_sync_error")
+        assert "isn't accepting changes" in _admin().get("/").text.replace("&#39;", "'")
+        assert not db.one("SELECT 1 FROM temp_grants WHERE mac='cc:cc:cc:cc:cc:02'")   # attempt not counted
+    finally:
+        db.set("gateway_driver", "dryrun")
+    access.sync()
+    assert db.get("last_sync_error") == ""
+
+
+def test_10c_settings_test_button():
+    adm = _admin()
+    page = adm.get("/settings")
+    r = adm.post("/settings/test", data={"csrf": csrf(page)})
+    assert "Stripe: connected (test mode)" in r.text
 
 
 def test_11_expiry_removes_access():
@@ -962,3 +1006,23 @@ def test_33_logo():
     # remove: back to the name
     adm.post("/settings/logo", data={"csrf": csrf(page), "action": "remove"})
     assert f"<h1>{name}</h1>" in c.get("/").text and c.get("/brand/logo").status_code == 404
+
+
+def test_34_checkout_list_https_only():
+    """With a checkout list, paying devices go there (HTTPS only on the router)
+    instead of the allow-list, so their sign-in window stays open."""
+    db.set("checkout_alias", "checkout_clients")
+    try:
+        c = guest("10.50.12.1", "b1:00:00:00:00:01")
+        day = db.one("SELECT id FROM plans WHERE name='Day Pass'")["id"]
+        r = c.post("/start", data={"plan_id": day, "email": "paying@example.com", "password": "secret1"})
+        assert r.headers["location"].startswith("https://checkout.stripe.com/")
+        assert "10.50.12.1" in allowed("checkout_clients") and "10.50.12.1" not in allowed()
+        assert c.get("/api/captive").json()["captive"] is True     # phones keep the sign-in window
+        sid = list(FakeStripe.sessions)[-1]
+        FakeStripe.pay(sid)
+        c.get(f"/paid?session_id={sid}")
+        assert "10.50.12.1" in allowed() and "10.50.12.1" not in allowed("checkout_clients")
+    finally:
+        db.set("checkout_alias", "")
+    access.sync()

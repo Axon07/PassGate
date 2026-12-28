@@ -235,7 +235,16 @@ def _checkout(request, user, plan=None, extra: int = 0, slots: int = 0):
     # Let the device reach Stripe's payment page for a few minutes.
     if not access.grant_checkout_access(mac, ip):
         return render("message.html", title="Too many attempts",
-                      message="This device has started checkout too many times today. Please try again tomorrow.")
+                      message="This device has started checkout too many times today. Please try again tomorrow, "
+                              f"or ask the owner to reset it (device {mac}).")
+    ok, problem = access.router_has(ip)
+    if not ok and db.get("gateway_driver") != "dryrun":
+        log.error("checkout: router didn't let %s (%s) out: %s", ip, mac, problem or "not in the allow-list")
+        # Don't count this against the device's daily attempts: it wasn't their fault.
+        db.run("DELETE FROM temp_grants WHERE mac=? AND created_at>=?", (mac, db.now() - 60))
+        return render("message.html", title="Couldn't open the payment page",
+                      message="The network couldn't give this device access to the payment page. "
+                              "Please let the owner know. Nothing was charged.")
     try:
         if slots:
             url = billing.create_extras_checkout(user, slots, mac=mac, ip=ip)

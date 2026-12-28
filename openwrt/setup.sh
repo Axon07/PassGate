@@ -14,6 +14,7 @@
 #   SET          name of the allow-list set                 (default: paid_clients)
 #   PG_USER      login name for PassGate                    (default: passgate)
 #   PORTAL_HOST  optional. A name like wifi.example.com; adds a local DNS record for it.
+#   CHECKOUT_SET set for devices that are paying (HTTPS only) (default: checkout_clients)
 #   FREE_SET     set for PassGate's free basic tier         (default: free_clients)
 #   FREE_DOWN    free tier speed per device, Mbit/s down    (default: 2)
 #   FREE_UP      free tier speed per device, Mbit/s up      (default: 1)
@@ -28,12 +29,13 @@ WAN_ZONE="${WAN_ZONE:-wan}"
 SET="${SET:-paid_clients}"
 PG_USER="${PG_USER:-passgate}"
 FREE_SET="${FREE_SET:-free_clients}"
+CHECKOUT_SET="${CHECKOUT_SET:-checkout_clients}"
 FREE_DOWN="${FREE_DOWN:-2}"
 FREE_UP="${FREE_UP:-1}"
 HELPER=/usr/libexec/passgate-gate
 ACL=/usr/share/rpcd/acl.d/passgate.json
 FREE_NFT=/etc/nftables.d/50-passgate-free.nft
-SECTIONS="passgate_set passgate_free_set passgate_dns passgate_dhcp passgate_api passgate_portal passgate_private passgate_paid passgate_redirect"
+SECTIONS="passgate_set passgate_free_set passgate_checkout_set passgate_checkout passgate_dns passgate_dhcp passgate_api passgate_portal passgate_private passgate_paid passgate_redirect"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -74,6 +76,8 @@ printf '%s' "$PORTAL_IP" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || die "set 
 printf '%s' "$SET" | grep -Eq '^[A-Za-z0-9_]{1,31}$' || die "SET may only use letters, digits and _"
 printf '%s' "$FREE_SET" | grep -Eq '^[A-Za-z0-9_]{1,31}$' || die "FREE_SET may only use letters, digits and _"
 [ "$FREE_SET" != "$SET" ] || die "FREE_SET and SET must be different"
+printf '%s' "$CHECKOUT_SET" | grep -Eq '^[A-Za-z0-9_]{1,31}$' || die "CHECKOUT_SET may only use letters, digits and _"
+[ "$CHECKOUT_SET" != "$SET" ] && [ "$CHECKOUT_SET" != "$FREE_SET" ] || die "CHECKOUT_SET must differ from SET and FREE_SET"
 kbytes() { printf '%s' "$1" | grep -Eq '^[0-9]+([.][0-9]+)?$' && awk -v m="$1" 'BEGIN { k = int(m * 125); if (k < 1) k = 1; print k }'; }
 FREE_DOWN_KB="$(kbytes "$FREE_DOWN")" || die "FREE_DOWN must be a number of Mbit/s, e.g. 2"
 FREE_UP_KB="$(kbytes "$FREE_UP")" || die "FREE_UP must be a number of Mbit/s, e.g. 1"
@@ -238,6 +242,23 @@ uci add_list firewall.passgate_private.dest_ip='172.16.0.0/12'
 uci add_list firewall.passgate_private.dest_ip='192.168.0.0/16'
 uci set firewall.passgate_private.target='REJECT'
 
+# Devices that are paying: HTTPS only for a few minutes, so Stripe's page loads
+# while their web (port 80) still goes to the portal. That keeps a phone's
+# "Sign in to network" window from closing halfway through paying.
+uci set firewall.passgate_checkout_set=ipset
+uci set firewall.passgate_checkout_set.name="$CHECKOUT_SET"
+uci set firewall.passgate_checkout_set.family='ipv4'
+uci add_list firewall.passgate_checkout_set.match='src_ip'
+uci set firewall.passgate_checkout=rule
+uci set firewall.passgate_checkout.name='PassGate: paying guests -> HTTPS'
+uci set firewall.passgate_checkout.src="$GUEST_ZONE"
+uci set firewall.passgate_checkout.dest="$WAN_ZONE"
+uci set firewall.passgate_checkout.family='ipv4'
+uci set firewall.passgate_checkout.proto='tcp udp'
+uci set firewall.passgate_checkout.dest_port='443'
+uci set firewall.passgate_checkout.ipset="$CHECKOUT_SET"
+uci set firewall.passgate_checkout.target='ACCEPT'
+
 uci set firewall.passgate_paid=rule
 uci set firewall.passgate_paid.name='PassGate: paid guests -> internet'
 uci set firewall.passgate_paid.src="$GUEST_ZONE"
@@ -293,6 +314,7 @@ say "PassGate is set up on this router."
 say "In PassGate -> Settings:"
 say "  Router: OpenWrt     OpenWrt address: http://<this router's IP as PassGate sees it>"
 say "  OpenWrt user: $PG_USER     OpenWrt password: (the PASSWORD you used)     Allow-list name: $SET"
+say "  Checkout list on the router: $CHECKOUT_SET"
 say "then press 'Test Stripe & router connection'."
 say "Free basic tier (optional, Admin -> Free Wi-Fi): router list '$FREE_SET', limited to $FREE_DOWN Mbit/s down, $FREE_UP Mbit/s up per device."
 command -v conntrack >/dev/null 2>&1 || say "Tip: install the 'conntrack' package so ended passes cut open connections right away."
