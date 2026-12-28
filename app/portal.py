@@ -12,7 +12,7 @@ from . import access, billing, db
 from . import extras as xs
 from . import freetier, promo, tls, vouchers
 from .templating import STATIC_DIR, render
-from .gateway import valid_mac
+from .gateway import get_driver, valid_mac
 from .util import check_pw, hash_pw
 
 log = logging.getLogger("passgate.portal")
@@ -239,7 +239,12 @@ def _checkout(request, user, plan=None, extra: int = 0, slots: int = 0):
                               f"or ask the owner to reset it (device {mac}).")
     ok, problem = access.router_has(ip)
     if not ok and db.get("gateway_driver") != "dryrun":
-        log.error("checkout: router didn't let %s (%s) out: %s", ip, mac, problem or "not in the allow-list")
+        try:
+            seen = sorted(i for i, m in get_driver().arp_table().items() if m == mac)
+        except Exception:
+            seen = []
+        log.error("checkout: router didn't let %s (%s) out: %s. Router's IPs for this MAC: %s",
+                  ip, mac, problem or "not in the list after adding", ", ".join(seen) or "none")
         # Don't count this against the device's daily attempts: it wasn't their fault.
         db.run("DELETE FROM temp_grants WHERE mac=? AND created_at>=?", (mac, db.now() - 60))
         return render("message.html", title="Couldn't open the payment page",

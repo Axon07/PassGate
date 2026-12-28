@@ -81,6 +81,15 @@
   <form method="post" action="/guests/{{ u.id }}/action" style="margin-top:10px"><input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="action" value="toggle_disable">
     <button class="{{ 'ghost' if u.disabled else 'danger' }} full">{{ 'Unblock' if u.disabled else 'Block this guest' }}</button></form>
+  <details style="margin-top:12px"><summary>Delete this account</summary>
+    <form method="post" action="/guests/{{ u.id }}/action"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="action" value="delete">
+      <p class="help">For mistyped or test accounts. Removes the account, its devices and any free passes.
+        Accounts that have paid through Stripe are kept for your records: block those instead.</p>
+      <label class="f">Type <strong>{{ u.email }}</strong> to confirm</label>
+      <input type="text" name="confirm" autocomplete="off" required>
+      <button class="danger full">Delete account</button></form>
+  </details>
 </div>
 </div>
 <div class="card">

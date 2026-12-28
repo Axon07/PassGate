@@ -1026,3 +1026,33 @@ def test_34_checkout_list_https_only():
     finally:
         db.set("checkout_alias", "")
     access.sync()
+
+
+def test_35_delete_account_and_multiple_ips():
+    adm = _admin()
+    # an account that never paid can be deleted (after typing its email)
+    c = guest("10.50.13.1", "b2:00:00:00:00:01")
+    day = db.one("SELECT id FROM plans WHERE name='Day Pass'")["id"]
+    c.post("/start", data={"plan_id": day, "email": "typo@exmaple.com", "password": "secret1"})
+    uid = db.one("SELECT id FROM users WHERE email='typo@exmaple.com'")["id"]
+    page = adm.get(f"/guests/{uid}")
+    assert "Delete this account" in page.text
+    r = adm.post(f"/guests/{uid}/action", data={"csrf": csrf(page), "action": "delete", "confirm": "nope"})
+    assert "type+the+email" in r.headers["location"]
+    r = adm.post(f"/guests/{uid}/action", data={"csrf": csrf(page), "action": "delete", "confirm": "typo@exmaple.com"})
+    assert r.headers["location"].startswith("/guests?msg=Deleted")
+    assert not db.one("SELECT 1 FROM users WHERE id=?", (uid,))
+    # one who paid through Stripe is kept
+    paid = db.one("SELECT user_id FROM passes WHERE source='stripe' AND status='active' LIMIT 1")["user_id"]
+    email = db.one("SELECT email FROM users WHERE id=?", (paid,))["email"]
+    page = adm.get(f"/guests/{paid}")
+    r = adm.post(f"/guests/{paid}/action", data={"csrf": csrf(page), "action": "delete", "confirm": email})
+    assert "Block+them+instead" in r.headers["location"] and db.one("SELECT 1 FROM users WHERE id=?", (paid,))
+    # a device the router knows under two IPs (old DHCP lease still listed) gets both
+    c2 = guest("10.50.13.2", "b2:00:00:00:00:02")
+    DryRun.fake_arp["10.50.13.99"] = "b2:00:00:00:00:02"
+    r = c2.post("/start", data={"plan_id": day, "email": "twoips@example.com", "password": "secret1"})
+    assert r.headers["location"].startswith("https://checkout.stripe.com/")
+    assert {"10.50.13.2", "10.50.13.99"} <= allowed()
+    del DryRun.fake_arp["10.50.13.99"]
+    access.sync()

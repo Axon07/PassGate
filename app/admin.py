@@ -517,6 +517,19 @@ async def guest_action(request: Request, uid: int):
             msg = "Password changed"
         else:
             msg = "Password must be 6+ characters"
+    elif act == "delete":
+        u = db.one("SELECT * FROM users WHERE id=? AND voucher_id IS NULL", (uid,))
+        if u and f.get("confirm", "").strip().lower() != u["email"]:
+            msg = "Not deleted: type the email address to confirm"
+        elif u and db.one("SELECT 1 FROM passes WHERE user_id=? AND source='stripe' AND status!='pending'", (uid,)):
+            msg = "Not deleted: this guest has paid through Stripe, so their records are kept. Block them instead"
+        elif u:
+            for table in ("invites", "devices", "passes"):
+                db.run(f"DELETE FROM {table} WHERE user_id=?", (uid,))
+            db.run("DELETE FROM users WHERE id=?", (uid,))
+            db.log("account_deleted", u["email"])
+            access.sync()
+            return RedirectResponse("/guests?msg=Deleted+" + u["email"].replace("+", "%2B"), status_code=303)
     elif act == "toggle_disable":
         db.run("UPDATE users SET disabled=1-disabled WHERE id=?", (uid,))
         msg = "Updated"

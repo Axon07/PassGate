@@ -269,19 +269,24 @@ def wanted() -> dict[str, set[str]]:
         log.warning("router ARP unavailable: %s", e)
         arp = {}
     arp.update(local_arp())
-    mac_to_ip = {mac: ip for ip, mac in arp.items()}
+    # One device can show up under more than one IP (a new DHCP lease while the
+    # old one is still in the router's table, two network cards, ...). Each IP
+    # in the table belongs to that MAC alone, so all of them are let through.
+    mac_to_ips: dict[str, list[str]] = {}
+    for ip, mac in arp.items():
+        mac_to_ips.setdefault(mac, []).append(ip)
 
-    def ip_for(mac, last_ip):
-        ip = mac_to_ip.get(mac)
-        if ip:
-            return ip
+    def ips_for(mac, last_ip) -> list[str]:
+        ips = mac_to_ips.get(mac)
+        if ips:
+            return sorted(ips, key=lambda i: i != last_ip)   # the one we last saw first
         if mac.startswith("ip-"):          # dry-run identity
-            return mac[3:]
+            return [mac[3:]]
         if not arp and last_ip:
             # Router's ARP table unreadable: fall back to the last known IP
             # rather than kicking everyone offline.
-            return last_ip
-        return None
+            return [last_ip]
+        return []
 
     rows = db.q("""
         SELECT d.*, u.id AS uid FROM devices d JOIN users u ON u.id=d.user_id
@@ -299,19 +304,17 @@ def wanted() -> dict[str, set[str]]:
         counted[uid] = counted.get(uid, 0) + 1
         if counted[uid] > limits[uid]:      # never more than the pass covers (newest win)
             continue
-        ip = ip_for(d["mac"], d["last_ip"])
-        if not ip:
+        ips = ips_for(d["mac"], d["last_ip"])
+        if not ips:
             continue
-        if ip != d["last_ip"]:
-            db.run("UPDATE devices SET last_ip=?, last_seen=? WHERE id=?", (ip, t, d["id"]))
-        out[base].add(ip)
+        if ips[0] != d["last_ip"]:
+            db.run("UPDATE devices SET last_ip=?, last_seen=? WHERE id=?", (ips[0], t, d["id"]))
+        out[base].update(ips)
         if tiers[uid]:
-            out[tiers[uid]].add(ip)
+            out[tiers[uid]].update(ips)
 
     for b in bypass_list():
-        ip = ip_for(b["mac"], None)
-        if ip:
-            out[base].add(ip)
+        out[base].update(ips_for(b["mac"], None))
     # Devices in the middle of paying. With a checkout list on the router they
     # get HTTPS only, so their web (port 80) still lands on the portal and the
     # phone keeps its sign-in window open while Stripe's page loads; without
@@ -320,22 +323,21 @@ def wanted() -> dict[str, set[str]]:
     if co:
         out.setdefault(co, set())
     for g in db.q("SELECT * FROM temp_grants WHERE expires_at>?", (t,)):
-        out[co or base].add(mac_to_ip.get(g["mac"], g["ip"]))
+        # the IP it just paid from, plus any other the router knows for it
+        out[co or base].update({g["ip"], *ips_for(g["mac"], g["ip"])} - {None, ""})
     from . import freetier, promo
     if promo.active():  # free-access promotion: everyone who tapped "Connect free"
         for p in promo.devices():
-            ip = ip_for(p["mac"], p["ip"] if not arp else None)
-            if ip:
-                out[base].add(ip)
+            out[base].update(ips_for(p["mac"], p["ip"] if not arp else None))
     if freetier.enabled():
         # Free basic tier: online, but also in the slow list. Anyone already
         # online another way (paid, always-online, paying now) keeps full speed.
         slow = out.setdefault(freetier.alias(), set())
         for f in freetier.active_devices():
-            ip = ip_for(f["mac"], f["ip"] if not arp else None)
-            if ip and ip not in out[base]:
-                out[base].add(ip)
-                slow.add(ip)
+            for ip in ips_for(f["mac"], f["ip"] if not arp else None):
+                if ip not in out[base]:
+                    out[base].add(ip)
+                    slow.add(ip)
     old = db.get("free_cleanup_alias")
     if old and old not in out:
         out[old] = set()    # tier turned off or renamed: empty the old slow list once
